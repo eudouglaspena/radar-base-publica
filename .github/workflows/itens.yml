@@ -1,0 +1,19 @@
+name: Situação dos itens (desertos e fracassados)
+on:
+  workflow_dispatch:
+    inputs:
+      lista:
+        description: "CSV em consultas/ com a coluna id"
+        default: "consultas/desertos_sp.csv"
+jobs:
+  itens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -q --break-system-packages pypdf || python3 -m pip install -q pypdf
+      - run: PYTHONUNBUFFERED=1 python3 coletor/itens_situacao.py "${{ github.event.inputs.lista }}" /tmp/itens.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: itens
+          path: /tmp/itens.jsonl
