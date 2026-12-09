@@ -17,7 +17,7 @@ jobs:
           NB: ${{ github.event.inputs.bytes }}
         run: |
           for u in $URLS; do
-            echo "=================== $u"
+            echo "=================== $u"; rm -f /tmp/r
             curl -sS -L -m 60 -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36" -H "Accept: application/json, text/plain, */*" -w '\n--- HTTP %{http_code} %{content_type} %{size_download}B\n' "$u" -o /tmp/r || true
             head -c $NB /tmp/r; echo; tail -c 0 /tmp/r
           done
