@@ -1,0 +1,38 @@
+name: Preços praticados por item
+on:
+  workflow_dispatch:
+    inputs:
+      de:
+        description: "Primeiro dia (AAAA-MM-DD). Vazio = ontem"
+        default: ""
+      ate:
+        description: "Último dia (AAAA-MM-DD). Vazio = ontem"
+        default: ""
+  schedule:
+    - cron: "23 5 * * *"   # todo dia, 02:23 em Brasília: homologações do dia anterior
+concurrency: precos
+permissions:
+  contents: write
+jobs:
+  precos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -q --break-system-packages pypdf || python3 -m pip install -q pypdf
+      - name: Ramo precos
+        run: |
+          git clone -q --depth 1 --branch precos "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" /tmp/p 2>/dev/null || { mkdir -p /tmp/p && cd /tmp/p && git init -q && git checkout -q -b precos && git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"; }
+      - name: Coletar
+        run: |
+          ONTEM=$(date -u -d yesterday +%F)
+          DE="${{ github.event.inputs.de }}"; ATE="${{ github.event.inputs.ate }}"
+          PYTHONUNBUFFERED=1 python3 coletor/precos.py --de "${DE:-$ONTEM}" --ate "${ATE:-$ONTEM}" --saida /tmp/p --limite-min 300
+      - name: Resumo para a página
+        run: python3 coletor/precos_pagina.py --entrada /tmp/p --saida /tmp/p/pagina --meses 6
+      - name: Salvar
+        if: always()
+        run: |
+          cd /tmp/p && git config user.name radar-bot && git config user.email radar-bot@users.noreply.github.com
+          git add -A && git commit -qm "preços $(date -u +%F)" || exit 0
+          for i in 1 2 3 4 5; do git push -q origin HEAD:precos && exit 0; git pull -q --rebase origin precos; sleep 5; done
