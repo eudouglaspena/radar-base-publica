@@ -101,45 +101,38 @@ def main():
     ap.add_argument("--saida", required=True)
     ap.add_argument("--limite-min", type=int, default=300)
     ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--refazer", action="store_true")
     a = ap.parse_args()
     t0 = time.time()
     os.makedirs(a.saida, exist_ok=True)
-    vf = os.path.join(a.saida, "precos-vistos.txt")
-    vistos = set(open(vf).read().split()) if os.path.exists(vf) else set()
     d, fim = dt.date.fromisoformat(a.de), dt.date.fromisoformat(a.ate)
-    cand = {}
     while d <= fim:
-        for c in homologadas(d):
-            k = c.get("numeroControlePNCP")
-            if k and k not in vistos:
-                cand[k] = c
-        print(d, "candidatas acumuladas:", len(cand), flush=True)
+        arq = os.path.join(a.saida, f"precos-{d}.jsonl.gz")   # um arquivo por dia de atualização no PNCP
+        if os.path.exists(arq) and not a.refazer:
+            print(d, "já coletado", flush=True); d += dt.timedelta(days=1); continue
+        cand = {c.get("numeroControlePNCP"): c for c in homologadas(d) if c.get("numeroControlePNCP")}
+        print(d, "compras homologadas:", len(cand), flush=True)
+        n_lin = n_ok = 0
+        tmp = arq + ".parcial"
+        with cf.ThreadPoolExecutor(a.threads) as ex, gzip.open(tmp, "wt", encoding="utf-8", errors="replace") as f:
+            futs = {ex.submit(itens_compra, c): k for k, c in cand.items()}
+            for i, fu in enumerate(cf.as_completed(futs), 1):
+                linhas = fu.result()
+                if linhas is None:
+                    continue
+                for l in linhas:
+                    f.write(json.dumps(l, ensure_ascii=False) + "\n")
+                n_lin += len(linhas); n_ok += 1
+                if i % 300 == 0:
+                    print(" ", i, "de", len(cand), "compras,", n_lin, "itens", round((time.time() - t0) / 60, 1), "min", flush=True)
+                if time.time() - t0 > a.limite_min * 60:
+                    print("tempo esgotado", flush=True)
+                    for f2 in futs:
+                        f2.cancel()
+                    break
+        os.replace(tmp, arq)
+        print(json.dumps({"dia": str(d), "compras": n_ok, "itens": n_lin, "minutos": round((time.time() - t0) / 60, 1)}), flush=True)
         d += dt.timedelta(days=1)
-    n_lin = n_ok = 0
-    saidas = {}
-    with cf.ThreadPoolExecutor(a.threads) as ex, open(vf, "a") as fv:
-        futs = {ex.submit(itens_compra, c): k for k, c in cand.items()}
-        for i, fu in enumerate(cf.as_completed(futs), 1):
-            k = futs[fu]
-            linhas = fu.result()
-            if linhas is None:
-                continue
-            for l in linhas:
-                mes = (l["d"] or a.ate)[:7]
-                f = saidas.get(mes) or saidas.setdefault(mes, gzip.open(os.path.join(a.saida, f"precos-{mes}.jsonl.gz"), "at", encoding="utf-8", errors="replace"))
-                f.write(json.dumps(l, ensure_ascii=False) + "\n")
-            n_lin += len(linhas); n_ok += 1
-            fv.write(k + "\n")
-            if i % 200 == 0:
-                print(i, "de", len(cand), "compras,", n_lin, "itens", round((time.time() - t0) / 60, 1), "min", flush=True)
-            if time.time() - t0 > a.limite_min * 60:
-                print("tempo esgotado; o resto fica para a próxima", flush=True)
-                for f2 in futs:
-                    f2.cancel()
-                break
-    for f in saidas.values():
-        f.close()
-    print(json.dumps({"compras": n_ok, "itens": n_lin, "candidatas": len(cand), "minutos": round((time.time() - t0) / 60, 1)}), flush=True)
 
 
 if __name__ == "__main__":

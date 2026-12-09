@@ -8,31 +8,69 @@ on:
       ate:
         description: "Último dia (AAAA-MM-DD). Vazio = ontem"
         default: ""
+      paralelo:
+        description: "Dias ao mesmo tempo"
+        default: "5"
   schedule:
     - cron: "23 5 * * *"   # todo dia, 02:23 em Brasília: homologações do dia anterior
 concurrency: precos
 permissions:
   contents: write
 jobs:
-  precos:
+  plano:
+    runs-on: ubuntu-latest
+    outputs:
+      dias: ${{ steps.p.outputs.dias }}
+    steps:
+      - id: p
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, datetime as dt
+          ontem = (dt.date.today() - dt.timedelta(days=1)).isoformat()
+          a = dt.date.fromisoformat("${{ github.event.inputs.de }}" or ontem); b = dt.date.fromisoformat("${{ github.event.inputs.ate }}" or ontem)
+          out = []
+          while a <= b: out.append(a.isoformat()); a += dt.timedelta(days=1)
+          print("dias=" + json.dumps(out[::-1]))
+          PY
+      - name: Criar o ramo precos, se não existir
+        run: |
+          if ! git ls-remote --exit-code --heads "https://github.com/${{ github.repository }}" precos >/dev/null; then
+            mkdir /tmp/b && cd /tmp/b && git init -q && git config user.name radar-bot && git config user.email radar-bot@users.noreply.github.com
+            git checkout -q -b precos && echo "Preços praticados por item (PNCP)." > LEIA-ME.txt && git add . && git commit -qm "início"
+            git push -q "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" precos
+          fi
+  dia:
+    needs: plano
     runs-on: ubuntu-latest
     timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(github.event.inputs.paralelo || '1') }}
+      matrix:
+        dia: ${{ fromJSON(needs.plano.outputs.dias) }}
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install -q --break-system-packages pypdf || python3 -m pip install -q pypdf
-      - name: Ramo precos
+      - name: Coletar o dia
         run: |
-          git clone -q --depth 1 --branch precos "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" /tmp/p 2>/dev/null || { mkdir -p /tmp/p && cd /tmp/p && git init -q && git checkout -q -b precos && git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"; }
-      - name: Coletar
-        run: |
-          ONTEM=$(date -u -d yesterday +%F)
-          DE="${{ github.event.inputs.de }}"; ATE="${{ github.event.inputs.ate }}"
-          PYTHONUNBUFFERED=1 python3 coletor/precos.py --de "${DE:-$ONTEM}" --ate "${ATE:-$ONTEM}" --saida /tmp/p --limite-min 300
-      - name: Resumo para a página
-        run: python3 coletor/precos_pagina.py --entrada /tmp/p --saida /tmp/p/pagina --meses 6
+          git clone -q --depth 1 --branch precos "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" /tmp/p
+          PYTHONUNBUFFERED=1 python3 coletor/precos.py --de ${{ matrix.dia }} --ate ${{ matrix.dia }} --saida /tmp/p --limite-min 300
       - name: Salvar
-        if: always()
         run: |
           cd /tmp/p && git config user.name radar-bot && git config user.email radar-bot@users.noreply.github.com
-          git add -A && git commit -qm "preços $(date -u +%F)" || exit 0
-          for i in 1 2 3 4 5; do git push -q origin HEAD:precos && exit 0; git pull -q --rebase origin precos; sleep 5; done
+          git add precos-*.jsonl.gz && git commit -qm "preços ${{ matrix.dia }}" || exit 0
+          for i in 1 2 3 4 5 6 7 8; do git pull -q --rebase origin precos && git push -q origin HEAD:precos && exit 0; sleep $((RANDOM % 20 + 5)); done
+          exit 1
+  pagina:
+    needs: [plano, dia]
+    if: always() && needs.plano.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Montar arquivos da página (últimos 15 dias)
+        run: |
+          git clone -q --depth 1 --branch precos "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" /tmp/p
+          python3 coletor/precos_pagina.py --entrada /tmp/p --saida /tmp/p/pagina --dias 15
+          cd /tmp/p && git config user.name radar-bot && git config user.email radar-bot@users.noreply.github.com
+          git add -A pagina && git commit -qm "página de preços $(date -u +%F)" || exit 0
+          for i in 1 2 3 4 5; do git pull -q --rebase origin precos && git push -q origin HEAD:precos && exit 0; sleep 7; done
