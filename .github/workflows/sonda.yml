@@ -1,0 +1,20 @@
+name: Sonda de URLs
+on:
+  workflow_dispatch:
+    inputs:
+      urls:
+        description: "URLs separadas por espaço"
+        required: true
+      bytes:
+        description: "bytes por resposta"
+        default: "2500"
+jobs:
+  sonda:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for u in ${{ github.event.inputs.urls }}; do
+            echo "=================== $u"
+            curl -sS -L -m 60 -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36" -H "Accept: application/json, text/plain, */*" -w '\n--- HTTP %{http_code} %{content_type} %{size_download}B\n' "$u" -o /tmp/r || true
+            head -c ${{ github.event.inputs.bytes }} /tmp/r; echo; tail -c 0 /tmp/r
+          done
