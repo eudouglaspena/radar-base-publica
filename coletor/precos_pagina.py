@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Arquivos da página "Preços praticados": uma pasta por dia (data do resultado), com um arquivo por subsegmento,
-só produtos (material), dos últimos N dias. Assim a sincronização diária publica só os dias que mudaram."""
+"""Arquivos da página "Preços praticados": um arquivo por subsegmento (todos os dias da janela juntos),
+só produtos (material), dos últimos N dias. O artifact aceita no máximo 512 arquivos, por isso não dá para
+ter uma pasta por dia. Cada subsegmento tem um hash "h": a sincronização diária publica só os que mudaram."""
 import argparse, glob, gzip, json, os, re, datetime as dt, collections, hashlib, shutil
 
 def slug(s):
@@ -27,19 +28,20 @@ def main():
                                    (r.get("porte") or "")[:12], 1 if r.get("me") else 0, f"{m[1]}/{m[3]}/{int(m[2])}" if m else "", r["n"]])
     if os.path.isdir(a.saida): shutil.rmtree(a.saida)
     os.makedirs(a.saida)
-    dias, cont = [], collections.Counter()
+    linhas_sub = collections.defaultdict(list); por_dia = collections.Counter()
     for d in sorted(por, reverse=True):
-        os.makedirs(os.path.join(a.saida, d))
-        subs = {}
         for sl, linhas in por[d].items():
-            txt = json.dumps(linhas, ensure_ascii=False, separators=(",", ":"))
-            open(os.path.join(a.saida, d, sl + ".json"), "w", encoding="utf-8").write(txt)
-            subs[sl] = len(linhas); cont[sl] += len(linhas)
-        h = hashlib.sha1(json.dumps(sorted(subs.items())).encode() + str(sum(subs.values())).encode()).hexdigest()[:10]
-        dias.append({"d": d, "h": h, "subs": subs})
+            linhas_sub[sl].extend(linhas); por_dia[d] += len(linhas)
+    hs = {}
+    for sl, linhas in linhas_sub.items():
+        txt = json.dumps(linhas, ensure_ascii=False, separators=(",", ":"))
+        open(os.path.join(a.saida, sl + ".json"), "w", encoding="utf-8").write(txt)
+        hs[sl] = hashlib.sha1(txt.encode()).hexdigest()[:10]
+    cont = collections.Counter({sl: len(v) for sl, v in linhas_sub.items()})
+    dias = [{"d": d, "n": por_dia[d]} for d in sorted(por_dia, reverse=True)]
     idx = {"gerado_em": dt.datetime.now().isoformat(timespec="seconds"), "janela_dias": a.dias, "desde": corte, "itens": sum(cont.values()),
            "colunas": ["data", "uf", "municipio", "orgao", "descricao", "unidade", "quantidade", "unit_estimado", "unit_homologado", "fornecedor", "porte", "me_epp", "pncp", "item"],
-           "subs": sorted([{"s": sl, "seg": nomes[sl].split("|")[0], "sub": nomes[sl].split("|")[1], "n": n} for sl, n in cont.items()], key=lambda x: (x["seg"], x["sub"])),
+           "subs": sorted([{"s": sl, "seg": nomes[sl].split("|")[0], "sub": nomes[sl].split("|")[1], "n": n, "h": hs[sl]} for sl, n in cont.items()], key=lambda x: (x["seg"], x["sub"])),
            "dias": dias}
     json.dump(idx, open(os.path.join(a.saida, "indice.json"), "w", encoding="utf-8"), ensure_ascii=False)
     tot = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(a.saida) for f in fs)
