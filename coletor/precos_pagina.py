@@ -11,12 +11,13 @@ def main():
     ap.add_argument("--entrada", required=True); ap.add_argument("--saida", required=True); ap.add_argument("--dias", type=int, default=15)
     a = ap.parse_args()
     corte = (dt.date.today() - dt.timedelta(days=a.dias)).isoformat()
+    hoje = dt.date.today().isoformat()
     vistos = set(); por = collections.defaultdict(lambda: collections.defaultdict(list)); nomes = {}
     for f in sorted(glob.glob(os.path.join(a.entrada, "precos-*.jsonl.gz"))):
         for l in gzip.open(f, "rt", encoding="utf-8", errors="replace"):
             try: r = json.loads(l)
             except json.JSONDecodeError: continue
-            if r.get("ms") != "M" or not (r.get("vh") or 0) > 0 or (r.get("d") or "") < corte: continue
+            if r.get("ms") != "M" or not (r.get("vh") or 0) > 0 or (r.get("d") or "") < corte or (r.get("d") or "") > hoje: continue
             k = (r["id"], r["n"], r.get("fc"))
             if k in vistos: continue
             vistos.add(k)
