@@ -39,7 +39,7 @@ def jget(url, tent=4):
     return "ERRO"
 
 
-def homologadas(dia):
+def homologadas(dia, pular=()):
     out = []
     for m in MODS:
         pag = 1
@@ -49,6 +49,8 @@ def homologadas(dia):
             if not isinstance(j, dict):
                 break
             for c in j.get("data") or []:
+                if (c.get("usuarioNome") or "") in pular:
+                    continue   # já vem em massa por outra fonte (ex.: Compras.gov.br em precos_massa.py)
                 if (c.get("valorTotalHomologado") or 0) > 0 and (m != 8 or c.get("modoDisputaNome") == "Dispensa Com Disputa"):
                     out.append(c)
             if pag >= (j.get("totalPaginas") or 1):
@@ -102,6 +104,7 @@ def main():
     ap.add_argument("--limite-min", type=int, default=300)
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--refazer", action="store_true")
+    ap.add_argument("--pular-sistema", action="append", default=[], help="ignora compras deste sistema de origem (usuarioNome no PNCP)")
     a = ap.parse_args()
     t0 = time.time()
     os.makedirs(a.saida, exist_ok=True)
@@ -110,7 +113,7 @@ def main():
         arq = os.path.join(a.saida, f"precos-{d}.jsonl.gz")   # um arquivo por dia de atualização no PNCP
         if os.path.exists(arq) and not a.refazer:
             print(d, "já coletado", flush=True); d += dt.timedelta(days=1); continue
-        cand = {c.get("numeroControlePNCP"): c for c in homologadas(d) if c.get("numeroControlePNCP")}
+        cand = {c.get("numeroControlePNCP"): c for c in homologadas(d, set(a.pular_sistema)) if c.get("numeroControlePNCP")}
         print(d, "compras homologadas:", len(cand), flush=True)
         n_lin = n_ok = 0
         tmp = arq + ".parcial"

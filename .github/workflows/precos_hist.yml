@@ -1,0 +1,60 @@
+name: Histórico de preços (demais portais, PNCP)
+# Preenche o histórico dia a dia, do mais recente para o mais antigo (até 2023-01-01), só com compras que NÃO são do
+# Compras.gov.br (essas vêm em massa em precos_massa.yml). Cada rodada pega os próximos dias que faltam e guarda um
+# arquivo por dia na release precos-portais-AAAA. Roda sozinho a cada 2 horas até acabar.
+on:
+  workflow_dispatch:
+    inputs:
+      dias:
+        description: "Quantos dias por rodada"
+        default: "16"
+      paralelo:
+        description: "Dias ao mesmo tempo"
+        default: "8"
+  schedule:
+    - cron: "17 */2 * * *"
+concurrency: precos-hist
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+  INICIO: "2023-01-01"
+jobs:
+  plano:
+    runs-on: ubuntu-latest
+    outputs:
+      dias: ${{ steps.p.outputs.dias }}
+    steps:
+      - id: p
+        run: |
+          feitos=$(for y in 2023 2024 2025 2026 2027; do gh release view "precos-portais-$y" -R "${{ github.repository }}" --json assets --jq '.assets[].name' 2>/dev/null; done | tr '\n' ' ')
+          python3 - "$feitos" <<'PY' >> "$GITHUB_OUTPUT"
+          import sys, json, datetime as dt, os
+          feitos = set(sys.argv[1].split())
+          n = int("${{ github.event.inputs.dias }}" or 16)
+          d = dt.date.today() - dt.timedelta(days=2); fim = dt.date.fromisoformat(os.environ["INICIO"]); out = []
+          while d >= fim and len(out) < n:
+              if f"precos-{d}.jsonl.gz" not in feitos: out.append(d.isoformat())
+              d -= dt.timedelta(days=1)
+          print("dias=" + json.dumps(out))
+          PY
+  dia:
+    needs: plano
+    if: needs.plano.outputs.dias != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(github.event.inputs.paralelo || '8') }}
+      matrix:
+        dia: ${{ fromJSON(needs.plano.outputs.dias) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -q --break-system-packages pypdf || python3 -m pip install -q pypdf
+      - name: Coletar o dia
+        run: PYTHONUNBUFFERED=1 python3 coletor/precos.py --de ${{ matrix.dia }} --ate ${{ matrix.dia }} --saida /tmp/p --limite-min 320 --threads 8 --pular-sistema "Compras.gov.br"
+      - name: Guardar na release do ano
+        run: |
+          d=${{ matrix.dia }}; R="precos-portais-${d:0:4}"
+          gh release view "$R" -R "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$R" -R "${{ github.repository }}" --title "Preços dos demais portais ${d:0:4}" --notes "Um arquivo por dia de atualização no PNCP (compras fora do Compras.gov.br)." || true
+          gh release upload "$R" /tmp/p/precos-$d.jsonl.gz --clobber -R "${{ github.repository }}"
