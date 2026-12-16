@@ -89,6 +89,8 @@ jobs:
           import json, hashlib
           t = open('derrotados/receita.json', 'rb').read()
           i = json.load(open('derrotados/indice.json'))
+          import gzip, base64
+          open('derrotados/receita.gz.txt', 'w').write(base64.b64encode(gzip.compress(t, 9)).decode())
           i['receita_h'] = hashlib.sha1(t).hexdigest()[:10]; i['receita_mes'] = json.loads(t)['mes_receita']; i['gerado_em'] = json.loads(t)['gerado_em']
           json.dump(i, open('derrotados/indice.json', 'w'), ensure_ascii=False)
           PY

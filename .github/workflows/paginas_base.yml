@@ -50,6 +50,13 @@ jobs:
           fi
       - name: Gravar no ramo pagina-base
         run: |
+          # cópias comprimidas (gzip em base64, .gz.txt) — é o que a página carrega (limite de 256 MB do artifact)
+          python3 - <<'PY'
+          import glob, gzip, base64, os
+          fs = glob.glob('/tmp/saida/produtos/d/*.json') + glob.glob('/tmp/saida/produtos/indice-*.json') + glob.glob('/tmp/saida/derrotados/20*.json') + glob.glob('/tmp/saida/derrotados/receita.json')
+          for f in fs:
+              open(f[:-5] + '.gz.txt', 'w').write(base64.b64encode(gzip.compress(open(f, 'rb').read(), 9)).decode())
+          PY
           cd /tmp/saida && du -sh . && git init -q && git checkout -q -b pagina-base
           git config user.name radar-bot && git config user.email radar-bot@users.noreply.github.com
           git add -A && git commit -qm "arquivos da página $(date -u +%F)"
