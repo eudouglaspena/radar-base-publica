@@ -1,0 +1,21 @@
+{
+ "mes": "2026-12",
+ "licitacoes_no_mes": 18573,
+ "completo": true,
+ "tipos": {
+  "impugnacao": 184,
+  "ata": 262,
+  "retificacao": 589,
+  "decisao": 197,
+  "esclarecimento": 254,
+  "julgamento": 113,
+  "recurso": 23
+ },
+ "verificadas": 18573,
+ "com_documentos": 1407,
+ "casos": 35,
+ "participacoes": 965,
+ "documentos": 945,
+ "minutos": 55.5,
+ "falhas_listagem": 0
+}
