@@ -1,0 +1,69 @@
+name: Histórico de preços (Compras.gov.br em massa)
+on:
+  workflow_dispatch:
+    inputs:
+      inicio:
+        description: "Primeiro mês (AAAA-MM). Vazio = 3 meses atrás"
+        default: ""
+      fim:
+        description: "Último mês (AAAA-MM). Vazio = mês atual"
+        default: ""
+      paralelo:
+        description: "Meses ao mesmo tempo"
+        default: "6"
+      refazer:
+        description: "sim = baixar de novo meses que já existem"
+        default: "nao"
+  schedule:
+    - cron: "11 6 * * 1"   # segunda: refaz os 3 últimos meses (a API de dados abertos chega com atraso)
+concurrency: precos-massa
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+  REL: historico-precos
+jobs:
+  plano:
+    runs-on: ubuntu-latest
+    outputs:
+      meses: ${{ steps.m.outputs.meses }}
+    steps:
+      - id: m
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, datetime as dt
+          hoje = dt.date.today()
+          def menos(d, n):
+              y, m = d.year, d.month - n
+              while m < 1: y, m = y - 1, m + 12
+              return f"{y:04d}-{m:02d}"
+          a = "${{ github.event.inputs.inicio }}" or menos(hoje, 3)
+          b = "${{ github.event.inputs.fim }}" or hoje.strftime("%Y-%m")
+          y, m = map(int, a.split("-")); out = []
+          while f"{y:04d}-{m:02d}" <= b:
+              out.append(f"{y:04d}-{m:02d}"); m += 1
+              if m > 12: y, m = y + 1, 1
+          print("meses=" + json.dumps(out[::-1]))
+          PY
+      - name: Criar a release, se não existir
+        run: gh release view "$REL" -R "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$REL" -R "${{ github.repository }}" --title "Histórico de preços (Compras.gov.br)" --notes "Itens e resultados por mês, da API de dados abertos do Compras.gov.br (Lei 14.133)."
+  mes:
+    needs: plano
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(github.event.inputs.paralelo || '3') }}
+      matrix:
+        mes: ${{ fromJSON(needs.plano.outputs.meses) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Já existe?
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.event.inputs.refazer }}" != "sim" ] && gh release view "$REL" -R "${{ github.repository }}" --json assets --jq '.assets[].name' | grep -qx "resultados-${{ matrix.mes }}.jsonl.gz"; then echo "PULAR=1" >> $GITHUB_ENV; fi
+      - name: Baixar o mês
+        if: env.PULAR != '1'
+        run: PYTHONUNBUFFERED=1 python3 coletor/precos_massa.py --mes ${{ matrix.mes }} --saida /tmp/m --threads 4
+      - name: Publicar na release
+        if: env.PULAR != '1'
+        run: gh release upload "$REL" /tmp/m/itens-${{ matrix.mes }}.jsonl.gz /tmp/m/resultados-${{ matrix.mes }}.jsonl.gz --clobber -R "${{ github.repository }}"
