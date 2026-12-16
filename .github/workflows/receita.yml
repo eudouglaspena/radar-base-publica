@@ -33,16 +33,18 @@ jobs:
         run: |
           M="${{ github.event.inputs.mes }}"
           if [ -z "$M" ]; then
-            for i in 0 1 2; do c=$(date -u -d "$(date -u +%Y-%m-15) -$i month" +%Y-%m)
-              code=$(curl -s -o /dev/null -w '%{http_code}' -r 0-0 -u "$RFU" "$RF/$c/Simples.zip"); echo "$c -> $code"
-              if [ "$code" = "206" ] || [ "$code" = "200" ]; then M=$c; break; fi; done
+            # lista as pastas mensais (WebDAV) e pega a mais nova que já tem o último arquivo de estabelecimentos
+            curl -s -m 60 -X PROPFIND -H "Depth: 1" -u "$RFU" "$RF/" > /tmp/lista.xml || true
+            for c in $(grep -o '[0-9]\{4\}-[0-9]\{2\}/' /tmp/lista.xml | tr -d / | sort -ru); do
+              ok=$(curl -s -m 60 -X PROPFIND -H "Depth: 1" -u "$RFU" "$RF/$c/" | grep -c "Estabelecimentos9.zip" || true)
+              echo "$c -> $ok"; if [ "$ok" != "0" ]; then M=$c; break; fi; done
           fi
           test -n "$M" && echo "mes=$M" >> "$GITHUB_OUTPUT" && echo "mês: $M"
       - name: Baixar os arquivos da Receita
         run: |
           mkdir -p /tmp/rf && cd /tmp/rf
           for f in Municipios Cnaes Naturezas Qualificacoes Simples $(for i in 0 1 2 3 4 5 6 7 8 9; do echo Empresas$i Socios$i Estabelecimentos$i; done); do
-            for t in 1 2 3 4; do curl -sS -f --retry 3 -u "$RFU" -o "$f.zip" "$RF/${{ steps.mes.outputs.mes }}/$f.zip" && break; echo "nova tentativa $f"; sleep 20; done
+            for t in 1 2 3 4; do curl -sS -f --retry 3 --max-time 3000 -u "$RFU" -o "$f.zip" "$RF/${{ steps.mes.outputs.mes }}/$f.zip" && break; echo "nova tentativa $f"; sleep 20; done
             ls -la "$f.zip"
           done
           du -sh /tmp/rf
