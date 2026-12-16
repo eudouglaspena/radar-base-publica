@@ -11,6 +11,11 @@ on:
       paralelo:
         description: "Meses ao mesmo tempo"
         default: "3"
+      refazer:
+        description: "Meses a refazer do zero, separados por espaço (ex.: 2025-09 2025-10)"
+        default: ""
+  schedule:
+    - cron: "41 3 * * 0"   # domingo: refaz o mês anterior e lê o mês atual (atas publicadas depois)
 concurrency: base
 permissions:
   contents: write
@@ -19,19 +24,24 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       meses: ${{ steps.m.outputs.meses }}
+      refazer: ${{ steps.m.outputs.refazer }}
     steps:
       - uses: actions/checkout@v4
       - id: m
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, datetime as dt
-          a, b = "${{ github.event.inputs.inicio }}", "${{ github.event.inputs.fim }}"
+          hoje = dt.date.today(); ant = (hoje.replace(day=1) - dt.timedelta(days=1))
+          a = "${{ github.event.inputs.inicio }}" or ant.strftime("%Y-%m")
+          b = "${{ github.event.inputs.fim }}" or hoje.strftime("%Y-%m")
           y, m = map(int, a.split("-")); out = []
           while f"{y:04d}-{m:02d}" <= b:
               out.append(f"{y:04d}-{m:02d}"); m += 1
               if m > 12: y, m = y + 1, 1
           out.reverse()  # mais recentes primeiro: mais documentos e mais úteis
           print("meses=" + json.dumps(out))
+          ref = "${{ github.event.inputs.refazer }}" if "${{ github.event_name }}" == "workflow_dispatch" else ant.strftime("%Y-%m")
+          print("refazer=" + ref)
           PY
       - name: Criar o ramo base, se não existir
         run: |
@@ -46,7 +56,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: ${{ fromJSON(github.event.inputs.paralelo) }}
+      max-parallel: ${{ fromJSON(github.event.inputs.paralelo || '2') }}
       matrix:
         mes: ${{ fromJSON(needs.plano.outputs.meses) }}
     steps:
@@ -55,6 +65,7 @@ jobs:
         run: |
           python3 -m pip install -q --break-system-packages pypdf || python3 -m pip install -q pypdf
           git clone -q --depth 1 --branch base "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" /tmp/base
+          case " ${{ needs.plano.outputs.refazer }} " in *" ${{ matrix.mes }} "*) echo "refazendo ${{ matrix.mes }}"; rm -rf "/tmp/base/${{ matrix.mes }}";; esac
           if [ -f "/tmp/base/${{ matrix.mes }}/estatisticas.json" ] && grep -q '"completo": true' "/tmp/base/${{ matrix.mes }}/estatisticas.json"; then echo "PULAR=1" >> $GITHUB_ENV; fi
       - name: Ler o mês
         if: env.PULAR != '1'
