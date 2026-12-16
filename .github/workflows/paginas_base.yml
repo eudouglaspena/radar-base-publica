@@ -1,0 +1,50 @@
+name: Arquivos da página (produtos e derrotados)
+# Monta o catálogo de produtos (histórico de preços) e a base de derrotados e guarda no ramo pagina-base
+# (um único commit, sobrescrito a cada vez). A sincronização diária do Radar publica o que mudou.
+on:
+  workflow_dispatch:
+    inputs:
+      o_que:
+        description: "produtos, derrotados ou ambos"
+        default: "ambos"
+  schedule:
+    - cron: "37 9 * * 2"   # terça, depois do histórico de preços (segunda) e da base (domingo)
+concurrency: paginas-base
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  montar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trazer o que já existe no ramo pagina-base
+        run: |
+          mkdir -p /tmp/saida
+          if git ls-remote --exit-code --heads origin pagina-base >/dev/null; then
+            git clone -q --depth 1 --branch pagina-base "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" /tmp/pb && cp -r /tmp/pb/. /tmp/saida/ && rm -rf /tmp/saida/.git
+          fi
+      - name: Produtos (catálogo com histórico de preços)
+        if: github.event_name == 'schedule' || github.event.inputs.o_que != 'derrotados'
+        run: |
+          mkdir -p /tmp/massa && cd /tmp/massa
+          gh api --paginate "repos/${{ github.repository }}/releases/tags/historico-precos" --jq '.assets[]|[.id,.name]|@tsv' | while IFS=$'\t' read id nome; do
+            gh api -H "Accept: application/octet-stream" "repos/${{ github.repository }}/releases/assets/$id" > "$nome"; done
+          ls | wc -l
+          git clone -q --depth 1 --filter=blob:none --sparse --branch mercado "https://github.com/${{ github.repository }}" /tmp/merc && cd /tmp/merc && git sparse-checkout set meses
+          cd $GITHUB_WORKSPACE && rm -rf /tmp/saida/produtos
+          PYTHONUNBUFFERED=1 python3 coletor/precos_catalogo.py --massa /tmp/massa --mercado /tmp/merc/meses --saida /tmp/saida/produtos --max-detalhes 40000
+      - name: Derrotados
+        if: github.event_name == 'schedule' || github.event.inputs.o_que != 'produtos'
+        run: |
+          git clone -q --depth 1 --branch base "https://github.com/${{ github.repository }}" /tmp/base
+          rm -rf /tmp/saida/derrotados
+          python3 coletor/derrotados.py --base /tmp/base --saida /tmp/saida/derrotados
+      - name: Gravar no ramo pagina-base
+        run: |
+          cd /tmp/saida && du -sh . && git init -q && git checkout -q -b pagina-base
+          git config user.name radar-bot && git config user.email radar-bot@users.noreply.github.com
+          git add -A && git commit -qm "arquivos da página $(date -u +%F)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" pagina-base

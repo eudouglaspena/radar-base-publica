@@ -204,7 +204,8 @@ def main():
            "empresas_colunas": ["chave", "nome", "cnpj", "derrotas", "inabilitacoes", "motivos", "ufs", "segmentos", "ultima", "valor_estimado_em_jogo"],
            "casos": len(casos), "com_cnpj": sum(1 for c in casos if c["cnpj"]), "empresas": len(linhas), "anos": arquivos,
            "empresas_h": hashlib.sha1(txt.encode()).hexdigest()[:10],
-           "categorias": cats.most_common(), "servicos": SERVICO}
+           "categorias": cats.most_common(), "servicos": SERVICO,
+           "segmentos": [s for s, _ in collections.Counter(c["seg"] for c in casos if c["seg"]).most_common()]}
     json.dump(idx, open(os.path.join(a.saida, "indice.json"), "w", encoding="utf-8"), ensure_ascii=False)
     print(json.dumps({k: idx[k] for k in ("casos", "com_cnpj", "empresas")}, ensure_ascii=False), {a: v["n"] for a, v in arquivos.items()})
 
