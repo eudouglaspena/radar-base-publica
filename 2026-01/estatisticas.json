@@ -1,6 +1,6 @@
 {
  "mes": "2026-01",
- "licitacoes_no_mes": 29344,
+ "licitacoes_no_mes": 22133,
  "completo": false,
  "tipos": {
   "retificacao": 1347,
@@ -16,6 +16,6 @@
  "casos": 3020,
  "participacoes": 27611,
  "documentos": 3456,
- "minutos": 177.3,
- "falhas_listagem": 1
+ "minutos": 230.8,
+ "falhas_listagem": 13
 }
