@@ -43,56 +43,71 @@ def tel(ddd, n):
     return f"({ddd}) {n[:-4]}-{n[-4:]}" if len(n) >= 8 else ""
 
 
+def extrair(zips, alvo):
+    """Lê os zips presentes na pasta e devolve só as linhas das empresas pedidas (ainda sem juntar)."""
+    bases = {c[:8].encode() for c in alvo}
+    emp, simp, soc, est = {}, {}, {}, {}
+    for raw in linhas(zips, "Empresas"):
+        if raw[1:9] in bases:
+            c = campos(raw); emp[c[0]] = c[1:7]
+    for raw in linhas(zips, "Simples"):
+        if raw[1:9] in bases:
+            c = campos(raw); simp[c[0]] = [c[1], c[4]]
+    for raw in linhas(zips, "Socios"):
+        if raw[1:9] in bases:
+            c = campos(raw); soc.setdefault(c[0], []).append([c[2].strip(), c[4], c[5][:4] if c[5] else ""])
+    for raw in linhas(zips, "Estabelecimentos"):
+        if raw[1:9] in bases:
+            c = campos(raw)
+            if c[0] + c[1] + c[2] in alvo:
+                est[c[0] + c[1] + c[2]] = c
+    return {"emp": emp, "simp": simp, "soc": soc, "est": est}
+
+
+def montar(partes, tabs, mes):
+    emp, simp, soc, est = {}, {}, {}, {}
+    for p in partes:
+        emp.update(p["emp"]); simp.update(p["simp"]); est.update(p["est"])
+        for k, v in p["soc"].items(): soc.setdefault(k, []).extend(v)
+    mun, cnae, nat, qual = tabs
+    out = {}
+    for cnpj, c in est.items():
+        b = c[0]; e = emp.get(b); s = simp.get(b) or ["", ""]
+        end = " ".join(x for x in [c[13], c[14]] if x).strip()
+        end = end + (", " + c[15] if c[15] else "") + (" - " + c[16] if c[16] else "")
+        out[cnpj] = {"razao": e[0] if e else "", "fantasia": c[4], "matriz": c[3] == "1", "situacao": SIT.get(c[5], c[5]),
+                     "desde": f"{c[6][:4]}-{c[6][4:6]}-{c[6][6:]}" if len(c[6]) == 8 else "",
+                     "abertura": f"{c[10][:4]}-{c[10][4:6]}-{c[10][6:]}" if len(c[10]) == 8 else "",
+                     "porte": "MEI" if s[1] == "S" else (PORTE.get(e[4], e[4]) if e else ""), "simples": s[0] == "S",
+                     "capital": float((e[3] or "0").replace(".", "").replace(",", ".") or 0) if e else None,
+                     "natureza": nat.get(e[1], e[1]) if e else "", "cnae": c[11], "atividade": cnae.get(c[11], ""),
+                     "endereco": end.strip(), "bairro": c[17], "cep": c[18], "uf": c[19], "municipio": mun.get(c[20], c[20]),
+                     "telefones": [t for t in (tel(c[21], c[22]), tel(c[23], c[24])) if t], "email": (c[27] or "").strip().lower(),
+                     "socios": [[n, qual.get(q, q)] for n, q, _ in sorted(soc.get(b, []), key=lambda x: x[2])[:6]]}
+    return {"mes_receita": mes, "gerado_em": dt.datetime.now().isoformat(timespec="seconds"), "empresas": out}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--zips", required=True); ap.add_argument("--cnpjs", required=True); ap.add_argument("--saida", required=True)
     ap.add_argument("--mes", default="")
+    ap.add_argument("--so-extrair", action="store_true", help="só extrai as linhas das empresas pedidas (parte de um job em paralelo)")
+    ap.add_argument("--juntar", nargs="*", default=None, help="arquivos de partes extraídas para juntar (as tabelas de códigos vêm de --zips)")
     a = ap.parse_args()
     alvo = {re.sub(r"\D", "", l) for l in open(a.cnpjs) if len(re.sub(r"\D", "", l)) == 14}
-    bases = {c[:8].encode() for c in alvo}
     print("CNPJs pedidos", len(alvo), flush=True)
-    mun = tabela(a.zips, "Municipios"); cnae = tabela(a.zips, "Cnaes"); nat = tabela(a.zips, "Naturezas"); qual = tabela(a.zips, "Qualificacoes")
-    emp = {}
-    for raw in linhas(a.zips, "Empresas"):
-        if raw[1:9] in bases:
-            c = campos(raw)
-            emp[c[0]] = {"razao": c[1], "natureza": nat.get(c[2], c[2]), "capital": float((c[4] or "0").replace(".", "").replace(",", ".") or 0), "porte": PORTE.get(c[5], c[5])}
-    print("empresas", len(emp), flush=True)
-    simp = {}
-    for raw in linhas(a.zips, "Simples"):
-        if raw[1:9] in bases:
-            c = campos(raw)
-            simp[c[0]] = {"simples": c[1] == "S", "mei": c[4] == "S"}
-    socios = {}
-    for raw in linhas(a.zips, "Socios"):
-        if raw[1:9] in bases:
-            c = campos(raw)
-            socios.setdefault(c[0], []).append([c[2].strip(), qual.get(c[4], c[4]), c[5][:4] if c[5] else ""])
-    print("sócios de", len(socios), "empresas", flush=True)
-    out = {}
-    for raw in linhas(a.zips, "Estabelecimentos"):
-        if raw[1:9] not in bases:
-            continue
-        c = campos(raw)
-        cnpj = c[0] + c[1] + c[2]
-        if cnpj not in alvo:
-            continue
-        b = c[0]; e = emp.get(b, {}); s = simp.get(b, {})
-        end = " ".join(x for x in [c[13], c[14]] if x).strip()
-        end = end + (", " + c[15] if c[15] else "") + (" - " + c[16] if c[16] else "")
-        out[cnpj] = {"razao": e.get("razao", ""), "fantasia": c[4], "matriz": c[3] == "1", "situacao": SIT.get(c[5], c[5]),
-                     "desde": f"{c[6][:4]}-{c[6][4:6]}-{c[6][6:]}" if len(c[6]) == 8 else "",
-                     "abertura": f"{c[10][:4]}-{c[10][4:6]}-{c[10][6:]}" if len(c[10]) == 8 else "",
-                     "porte": "MEI" if s.get("mei") else e.get("porte", ""), "simples": bool(s.get("simples")), "capital": e.get("capital"),
-                     "natureza": e.get("natureza", ""), "cnae": c[11], "atividade": cnae.get(c[11], ""),
-                     "endereco": end.strip(), "bairro": c[17], "cep": c[18], "uf": c[19], "municipio": mun.get(c[20], c[20]),
-                     "telefones": [t for t in (tel(c[21], c[22]), tel(c[23], c[24])) if t], "email": (c[27] or "").strip().lower(),
-                     "socios": [[n, q] for n, q, _ in sorted(socios.get(b, []), key=lambda x: x[2])[:6]]}
-    print("estabelecimentos encontrados", len(out), "de", len(alvo), flush=True)
-    res = {"mes_receita": a.mes, "gerado_em": dt.datetime.now().isoformat(timespec="seconds"), "colunas": None, "empresas": out}
+    if a.so_extrair:
+        p = extrair(a.zips, alvo)
+        json.dump(p, open(a.saida, "w", encoding="utf-8"), ensure_ascii=False)
+        print({k: len(v) for k, v in p.items()}, flush=True); return
+    tabs = (tabela(a.zips, "Municipios"), tabela(a.zips, "Cnaes"), tabela(a.zips, "Naturezas"), tabela(a.zips, "Qualificacoes"))
+    partes = [json.load(open(f, encoding="utf-8")) for f in a.juntar] if a.juntar is not None else [extrair(a.zips, alvo)]
+    res = montar(partes, tabs, a.mes)
+    out = res["empresas"]
     json.dump(res, open(a.saida, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
-    print("com e-mail", sum(1 for v in out.values() if v["email"]), "com telefone", sum(1 for v in out.values() if v["telefones"]),
-          "ativas", sum(1 for v in out.values() if v["situacao"] == "Ativa"), "MB", round(os.path.getsize(a.saida) / 1e6, 1), flush=True)
+    print("estabelecimentos encontrados", len(out), "de", len(alvo), "| com e-mail", sum(1 for v in out.values() if v["email"]),
+          "| com telefone", sum(1 for v in out.values() if v["telefones"]), "| ativas", sum(1 for v in out.values() if v["situacao"] == "Ativa"),
+          "| MB", round(os.path.getsize(a.saida) / 1e6, 1), flush=True)
 
 
 if __name__ == "__main__":
