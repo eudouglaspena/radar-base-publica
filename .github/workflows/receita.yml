@@ -1,6 +1,7 @@
 name: Dados da Receita Federal para os derrotados
 # Baixa a base mensal de CNPJ da Receita Federal (dados abertos) e guarda os dados cadastrais e de contato das
 # empresas da base de derrotados em derrotados/receita.json, no ramo pagina-base.
+# O servidor da Receita é lento: os arquivos são baixados em paralelo (um job por parte) e juntados no fim.
 on:
   workflow_dispatch:
     inputs:
@@ -9,47 +10,78 @@ on:
         default: ""
   schedule:
     - cron: "13 8 20 * *"   # dia 20 de cada mês (a Receita publica por volta da metade do mês)
-concurrency: paginas-base
 permissions:
   contents: write
 env:
   RF: https://arquivos.receitafederal.gov.br/public.php/webdav
   RFU: "YggdBLfdninEJX9:"
 jobs:
-  receita:
+  plano:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    outputs:
+      mes: ${{ steps.mes.outputs.mes }}
     steps:
-      - uses: actions/checkout@v4
       - name: Lista de CNPJs (base de derrotados)
         run: |
-          git clone -q --depth 1 --branch pagina-base "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" /tmp/pb
+          git clone -q --depth 1 --branch pagina-base "https://github.com/${{ github.repository }}" /tmp/pb
           python3 -c "
           import json; e=json.load(open('/tmp/pb/derrotados/empresas.json'))
           open('/tmp/cnpjs.txt','w').write('\n'.join(x[2] for x in e if x[2]))"
           wc -l /tmp/cnpjs.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: cnpjs, path: /tmp/cnpjs.txt}
       - name: Escolher o mês da Receita
         id: mes
         run: |
           M="${{ github.event.inputs.mes }}"
           if [ -z "$M" ]; then
-            # lista as pastas mensais (WebDAV) e pega a mais nova que já tem o último arquivo de estabelecimentos
             curl -s -m 60 -X PROPFIND -H "Depth: 1" -u "$RFU" "$RF/" > /tmp/lista.xml || true
             for c in $(grep -o '[0-9]\{4\}-[0-9]\{2\}/' /tmp/lista.xml | tr -d / | sort -ru); do
               ok=$(curl -s -m 60 -X PROPFIND -H "Depth: 1" -u "$RFU" "$RF/$c/" | grep -c "Estabelecimentos9.zip" || true)
               echo "$c -> $ok"; if [ "$ok" != "0" ]; then M=$c; break; fi; done
           fi
           test -n "$M" && echo "mes=$M" >> "$GITHUB_OUTPUT" && echo "mês: $M"
-      - name: Baixar os arquivos da Receita
+  parte:
+    needs: plano
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        p: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "S"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: cnpjs, path: /tmp}
+      - name: Baixar a parte ${{ matrix.p }}
         run: |
           mkdir -p /tmp/rf && cd /tmp/rf
-          for f in Municipios Cnaes Naturezas Qualificacoes Simples $(for i in 0 1 2 3 4 5 6 7 8 9; do echo Empresas$i Socios$i Estabelecimentos$i; done); do
-            for t in 1 2 3 4; do curl -sS -f --retry 3 --max-time 3000 -u "$RFU" -o "$f.zip" "$RF/${{ steps.mes.outputs.mes }}/$f.zip" && break; echo "nova tentativa $f"; sleep 20; done
+          if [ "${{ matrix.p }}" = "S" ]; then L="Simples"; else L="Empresas${{ matrix.p }} Socios${{ matrix.p }} Estabelecimentos${{ matrix.p }}"; fi
+          for f in $L; do
+            for t in 1 2 3 4 5; do curl -sS -f --retry 3 --max-time 7200 -u "$RFU" -o "$f.zip" "$RF/${{ needs.plano.outputs.mes }}/$f.zip" && break; echo "nova tentativa $f"; sleep 30; done
             ls -la "$f.zip"
           done
-          du -sh /tmp/rf
-      - name: Cruzar
-        run: PYTHONUNBUFFERED=1 python3 coletor/receita.py --zips /tmp/rf --cnpjs /tmp/cnpjs.txt --saida /tmp/pb/derrotados/receita.json --mes ${{ steps.mes.outputs.mes }}
+      - name: Extrair as empresas pedidas
+        run: PYTHONUNBUFFERED=1 python3 coletor/receita.py --zips /tmp/rf --cnpjs /tmp/cnpjs.txt --saida /tmp/parte-${{ matrix.p }}.json --so-extrair
+      - uses: actions/upload-artifact@v4
+        with: {name: "parte-${{ matrix.p }}", path: "/tmp/parte-${{ matrix.p }}.json"}
+  juntar:
+    needs: [plano, parte]
+    runs-on: ubuntu-latest
+    concurrency: paginas-base
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {path: /tmp/art}
+      - name: Tabelas de códigos
+        run: |
+          mkdir -p /tmp/rf && cd /tmp/rf
+          for f in Municipios Cnaes Naturezas Qualificacoes; do curl -sS -f --retry 5 --max-time 900 -u "$RFU" -o "$f.zip" "$RF/${{ needs.plano.outputs.mes }}/$f.zip"; done
+      - name: Juntar
+        run: |
+          git clone -q --depth 1 --branch pagina-base "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" /tmp/pb
+          PYTHONUNBUFFERED=1 python3 coletor/receita.py --zips /tmp/rf --cnpjs /tmp/art/cnpjs/cnpjs.txt --saida /tmp/pb/derrotados/receita.json --mes ${{ needs.plano.outputs.mes }} --juntar /tmp/art/parte-*/parte-*.json
       - name: Gravar no ramo pagina-base
         run: |
           cd /tmp/pb
