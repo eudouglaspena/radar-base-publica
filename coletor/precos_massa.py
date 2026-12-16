@@ -64,7 +64,11 @@ def num(x):
 
 def itens_dia(d):
     out = []
-    for r in paginas("2_consultarItensContratacoes_PNCP_14133", {"dataInclusaoPncpInicial": d, "dataInclusaoPncpFinal": d, "temResultado": "true"}):
+    # a API não devolve nada quando início = fim; pede [d, d+1] e fica só com o que foi incluído em d
+    d2 = (dt.date.fromisoformat(d) + dt.timedelta(days=1)).isoformat()
+    for r in paginas("2_consultarItensContratacoes_PNCP_14133", {"dataInclusaoPncpInicial": d, "dataInclusaoPncpFinal": d2, "temResultado": "true"}):
+        if (r.get("dataInclusaoPncp") or "")[:10] != d:
+            continue
         desc = " ".join((r.get("descricaodetalhada") or r.get("descricaoResumida") or "").split())
         out.append({"ic": r.get("idCompraItem"), "id": r.get("idContratacaoPNCP") or r.get("numeroControlePNCPCompra"), "n": r.get("numeroItemPncp"),
                     "uasg": r.get("unidadeOrgaoCodigoUnidade"), "org": r.get("orgaoEntidadeCnpj"), "desc": desc[:300], "ms": r.get("materialOuServico"),
