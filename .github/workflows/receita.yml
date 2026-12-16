@@ -1,0 +1,62 @@
+name: Dados da Receita Federal para os derrotados
+# Baixa a base mensal de CNPJ da Receita Federal (dados abertos) e guarda os dados cadastrais e de contato das
+# empresas da base de derrotados em derrotados/receita.json, no ramo pagina-base.
+on:
+  workflow_dispatch:
+    inputs:
+      mes:
+        description: "Mês da base da Receita (AAAA-MM). Vazio = o mais recente"
+        default: ""
+  schedule:
+    - cron: "13 8 20 * *"   # dia 20 de cada mês (a Receita publica por volta da metade do mês)
+concurrency: paginas-base
+permissions:
+  contents: write
+env:
+  RF: https://arquivos.receitafederal.gov.br/public.php/webdav
+  RFU: "YggdBLfdninEJX9:"
+jobs:
+  receita:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lista de CNPJs (base de derrotados)
+        run: |
+          git clone -q --depth 1 --branch pagina-base "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" /tmp/pb
+          python3 -c "
+          import json; e=json.load(open('/tmp/pb/derrotados/empresas.json'))
+          open('/tmp/cnpjs.txt','w').write('\n'.join(x[2] for x in e if x[2]))"
+          wc -l /tmp/cnpjs.txt
+      - name: Escolher o mês da Receita
+        id: mes
+        run: |
+          M="${{ github.event.inputs.mes }}"
+          if [ -z "$M" ]; then
+            for i in 0 1 2; do c=$(date -u -d "$(date -u +%Y-%m-15) -$i month" +%Y-%m)
+              code=$(curl -s -o /dev/null -w '%{http_code}' -r 0-0 -u "$RFU" "$RF/$c/Simples.zip"); echo "$c -> $code"
+              if [ "$code" = "206" ] || [ "$code" = "200" ]; then M=$c; break; fi; done
+          fi
+          test -n "$M" && echo "mes=$M" >> "$GITHUB_OUTPUT" && echo "mês: $M"
+      - name: Baixar os arquivos da Receita
+        run: |
+          mkdir -p /tmp/rf && cd /tmp/rf
+          for f in Municipios Cnaes Naturezas Qualificacoes Simples $(for i in 0 1 2 3 4 5 6 7 8 9; do echo Empresas$i Socios$i Estabelecimentos$i; done); do
+            for t in 1 2 3 4; do curl -sS -f --retry 3 -u "$RFU" -o "$f.zip" "$RF/${{ steps.mes.outputs.mes }}/$f.zip" && break; echo "nova tentativa $f"; sleep 20; done
+            ls -la "$f.zip"
+          done
+          du -sh /tmp/rf
+      - name: Cruzar
+        run: PYTHONUNBUFFERED=1 python3 coletor/receita.py --zips /tmp/rf --cnpjs /tmp/cnpjs.txt --saida /tmp/pb/derrotados/receita.json --mes ${{ steps.mes.outputs.mes }}
+      - name: Gravar no ramo pagina-base
+        run: |
+          cd /tmp/pb
+          python3 - <<'PY'
+          import json, hashlib
+          t = open('derrotados/receita.json', 'rb').read()
+          i = json.load(open('derrotados/indice.json'))
+          i['receita_h'] = hashlib.sha1(t).hexdigest()[:10]; i['receita_mes'] = json.loads(t)['mes_receita']; i['gerado_em'] = json.loads(t)['gerado_em']
+          json.dump(i, open('derrotados/indice.json', 'w'), ensure_ascii=False)
+          PY
+          git config user.name radar-bot && git config user.email radar-bot@users.noreply.github.com
+          git add -A && git commit -qm "dados da Receita para os derrotados" && git push -q origin HEAD:pagina-base

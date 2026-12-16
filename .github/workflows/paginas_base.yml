@@ -40,8 +40,14 @@ jobs:
         if: github.event_name == 'schedule' || github.event.inputs.o_que != 'produtos'
         run: |
           git clone -q --depth 1 --branch base "https://github.com/${{ github.repository }}" /tmp/base
+          [ -f /tmp/saida/derrotados/receita.json ] && mv /tmp/saida/derrotados/receita.json /tmp/receita.json || true
           rm -rf /tmp/saida/derrotados
           python3 coletor/derrotados.py --base /tmp/base --saida /tmp/saida/derrotados
+          if [ -f /tmp/receita.json ]; then mv /tmp/receita.json /tmp/saida/derrotados/receita.json
+            python3 -c "
+          import json,hashlib; t=open('/tmp/saida/derrotados/receita.json','rb').read(); i=json.load(open('/tmp/saida/derrotados/indice.json'))
+          i['receita_h']=hashlib.sha1(t).hexdigest()[:10]; i['receita_mes']=json.loads(t)['mes_receita']; json.dump(i,open('/tmp/saida/derrotados/indice.json','w'),ensure_ascii=False)"
+          fi
       - name: Gravar no ramo pagina-base
         run: |
           cd /tmp/saida && du -sh . && git init -q && git checkout -q -b pagina-base
