@@ -40,7 +40,7 @@ def tabela(zips, prefixo):
 
 def tel(ddd, n):
     n = re.sub(r"\D", "", n or ""); ddd = re.sub(r"\D", "", ddd or "")
-    return f"({ddd}) {n[:-4]}-{n[-4:]}" if len(n) >= 8 else ""
+    return f"({ddd}) {n[:-4]}-{n[-4:]}" if len(n) >= 8 and n.strip("0") else ""
 
 
 def extrair(zips, alvo):
