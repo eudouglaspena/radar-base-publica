@@ -57,7 +57,7 @@ jobs:
       - name: Baixar a parte ${{ matrix.p }}
         run: |
           mkdir -p /tmp/rf && cd /tmp/rf
-          if [ "${{ matrix.p }}" = "S" ]; then L="Simples"; else L="Empresas${{ matrix.p }} Socios${{ matrix.p }} Estabelecimentos${{ matrix.p }}"; fi
+          if [ "${{ matrix.p }}" = "S" ]; then L="Simples Municipios Cnaes Naturezas Qualificacoes"; else L="Empresas${{ matrix.p }} Socios${{ matrix.p }} Estabelecimentos${{ matrix.p }}"; fi
           for f in $L; do
             for t in 1 2 3 4 5; do curl -sS -f --retry 3 --max-time 7200 -u "$RFU" -o "$f.zip" "$RF/${{ needs.plano.outputs.mes }}/$f.zip" && break; echo "nova tentativa $f"; sleep 30; done
             ls -la "$f.zip"
@@ -66,6 +66,12 @@ jobs:
         run: PYTHONUNBUFFERED=1 python3 coletor/receita.py --zips /tmp/rf --cnpjs /tmp/cnpjs.txt --saida /tmp/parte-${{ matrix.p }}.json --so-extrair
       - uses: actions/upload-artifact@v4
         with: {name: "parte-${{ matrix.p }}", path: "/tmp/parte-${{ matrix.p }}.json"}
+      - name: Guardar as tabelas de códigos (só na parte S)
+        if: matrix.p == 'S'
+        run: mkdir -p /tmp/tab && cp /tmp/rf/Municipios.zip /tmp/rf/Cnaes.zip /tmp/rf/Naturezas.zip /tmp/rf/Qualificacoes.zip /tmp/tab/
+      - uses: actions/upload-artifact@v4
+        if: matrix.p == 'S'
+        with: {name: tabelas, path: /tmp/tab}
   juntar:
     needs: [plano, parte]
     runs-on: ubuntu-latest
@@ -75,9 +81,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {path: /tmp/art}
       - name: Tabelas de códigos
-        run: |
-          mkdir -p /tmp/rf && cd /tmp/rf
-          for f in Municipios Cnaes Naturezas Qualificacoes; do curl -sS -f --retry 5 --max-time 900 -u "$RFU" -o "$f.zip" "$RF/${{ needs.plano.outputs.mes }}/$f.zip"; done
+        run: mkdir -p /tmp/rf && cp /tmp/art/tabelas/*.zip /tmp/rf/ && ls /tmp/rf
       - name: Juntar
         run: |
           git clone -q --depth 1 --branch pagina-base "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" /tmp/pb
