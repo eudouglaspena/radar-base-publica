@@ -9,7 +9,7 @@ on:
         description: "Mês da base da Receita (AAAA-MM). Vazio = o mais recente"
         default: ""
   schedule:
-    - cron: "13 8 20 * *"   # dia 20 de cada mês (a Receita publica por volta da metade do mês)
+    - cron: "13 13 * * 2"   # toda terça, depois de atualizar a base de derrotados (pega CNPJs novos e a base mais recente da Receita)
 permissions:
   contents: write
 env:
@@ -21,15 +21,29 @@ jobs:
     outputs:
       mes: ${{ steps.mes.outputs.mes }}
     steps:
-      - name: Lista de CNPJs (base de derrotados)
+      - name: Lista de CNPJs e de nomes sem CNPJ (base de derrotados)
         run: |
           git clone -q --depth 1 --branch pagina-base "https://github.com/${{ github.repository }}" /tmp/pb
-          python3 -c "
-          import json; e=json.load(open('/tmp/pb/derrotados/empresas.json'))
-          open('/tmp/cnpjs.txt','w').write('\n'.join(x[2] for x in e if x[2]))"
-          wc -l /tmp/cnpjs.txt
+          python3 - <<'PY'
+          import json, glob, re
+          def ok(c):
+              if not c or len(c) != 14 or c == c[0] * 14: return False
+              def dv(b, p):
+                  s = sum(int(x) * y for x, y in zip(b, p)) % 11
+                  return "0" if s < 2 else str(11 - s)
+              d1 = dv(c[:12], [5,4,3,2,9,8,7,6,5,4,3,2]); return c[12:] == d1 + dv(c[:12] + d1, [6,5,4,3,2,9,8,7,6,5,4,3,2])
+          cn, nomes = set(), set()
+          for f in glob.glob('/tmp/pb/derrotados/20*.json'):
+              for l in json.load(open(f)):
+                  c = re.sub(r'\D', '', l[10] or '')
+                  if ok(c): cn.add(c)
+                  elif l[9]: nomes.add(l[9])
+          open('/tmp/cnpjs.txt', 'w').write('\n'.join(sorted(cn)))
+          open('/tmp/nomes.txt', 'w', encoding='utf-8').write('\n'.join(sorted(nomes)))
+          print('CNPJs válidos', len(cn), '| nomes sem CNPJ válido', len(nomes))
+          PY
       - uses: actions/upload-artifact@v4
-        with: {name: cnpjs, path: /tmp/cnpjs.txt}
+        with: {name: cnpjs, path: "/tmp/cnpjs.txt\n/tmp/nomes.txt"}
       - name: Escolher o mês da Receita
         id: mes
         run: |
@@ -63,7 +77,7 @@ jobs:
             ls -la "$f.zip"
           done
       - name: Extrair as empresas pedidas
-        run: PYTHONUNBUFFERED=1 python3 coletor/receita.py --zips /tmp/rf --cnpjs /tmp/cnpjs.txt --saida /tmp/parte-${{ matrix.p }}.json --so-extrair
+        run: PYTHONUNBUFFERED=1 python3 coletor/receita.py --zips /tmp/rf --cnpjs /tmp/cnpjs.txt --nomes /tmp/nomes.txt --saida /tmp/parte-${{ matrix.p }}.json --so-extrair
       - uses: actions/upload-artifact@v4
         with: {name: "parte-${{ matrix.p }}", path: "/tmp/parte-${{ matrix.p }}.json"}
       - name: Guardar as tabelas de códigos (só na parte S)
@@ -72,8 +86,53 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: matrix.p == 'S'
         with: {name: tabelas, path: /tmp/tab}
+  nomes:
+    needs: parte
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {path: /tmp/art, pattern: "parte-*"}
+      - name: Juntar os nomes achados na Receita
+        run: |
+          python3 - <<'PY'
+          import json, glob
+          tudo = {}
+          for f in glob.glob('/tmp/art/parte-*/parte-*.json'):
+              for k, v in (json.load(open(f)).get('nomes') or {}).items(): tudo.setdefault(k, []).extend(v)
+          json.dump(tudo, open('/tmp/achados.json', 'w'), ensure_ascii=False)
+          print('nomes achados', len(tudo), '| únicos', sum(1 for v in tudo.values() if len({x[0] for x in v}) == 1))
+          PY
+      - uses: actions/upload-artifact@v4
+        with: {name: achados, path: /tmp/achados.json}
+  parte2:
+    needs: [plano, nomes]
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        p: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "S"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: achados, path: /tmp}
+      - uses: actions/download-artifact@v4
+        with: {name: cnpjs, path: /tmp}
+      - name: Baixar estabelecimentos e sócios da parte ${{ matrix.p }}
+        run: |
+          mkdir -p /tmp/rf && cd /tmp/rf
+          if [ "${{ matrix.p }}" = "S" ]; then L="Simples"; else L="Socios${{ matrix.p }} Estabelecimentos${{ matrix.p }}"; fi
+          for f in $L; do
+            for t in 1 2 3 4 5; do curl -sS -f --retry 3 --max-time 7200 -u "$RFU" -o "$f.zip" "$RF/${{ needs.plano.outputs.mes }}/$f.zip" && break; echo "nova tentativa $f"; sleep 30; done
+            ls -la "$f.zip"
+          done
+      - name: Matrizes das empresas achadas pelo nome
+        run: PYTHONUNBUFFERED=1 python3 coletor/receita.py --zips /tmp/rf --cnpjs /tmp/cnpjs.txt --saida /tmp/parte2-${{ matrix.p }}.json --matrizes /tmp/achados.json
+      - uses: actions/upload-artifact@v4
+        with: {name: "parte2-${{ matrix.p }}", path: "/tmp/parte2-${{ matrix.p }}.json"}
   juntar:
-    needs: [plano, parte]
+    needs: [plano, parte, parte2]
     runs-on: ubuntu-latest
     concurrency: paginas-base
     steps:
@@ -85,7 +144,7 @@ jobs:
       - name: Juntar
         run: |
           git clone -q --depth 1 --branch pagina-base "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" /tmp/pb
-          PYTHONUNBUFFERED=1 python3 coletor/receita.py --zips /tmp/rf --cnpjs /tmp/art/cnpjs/cnpjs.txt --saida /tmp/pb/derrotados/receita.json --mes ${{ needs.plano.outputs.mes }} --juntar /tmp/art/parte-*/parte-*.json
+          PYTHONUNBUFFERED=1 python3 coletor/receita.py --zips /tmp/rf --cnpjs /tmp/art/cnpjs/cnpjs.txt --saida /tmp/pb/derrotados/receita.json --mes ${{ needs.plano.outputs.mes }} --nomes /tmp/art/cnpjs/nomes.txt --juntar /tmp/art/parte-[0-9S]/parte-*.json --juntar2 /tmp/art/parte2-*/parte2-*.json
       - name: Gravar no ramo pagina-base
         run: |
           cd /tmp/pb
