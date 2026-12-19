@@ -1,0 +1,14 @@
+{
+ "gerado_em": "2026-12-19T11:31:47",
+ "total": 55952,
+ "fonte": "PNCP — pncp.gov.br",
+ "exemplo": false,
+ "parametros": {
+  "ufs": "Brasil",
+  "dias_encerradas": 30
+ },
+ "modo": "leve",
+ "ultima_completa": "2026-12-16",
+ "atualizado_ate": "2026-12-19",
+ "pendentes": []
+}
