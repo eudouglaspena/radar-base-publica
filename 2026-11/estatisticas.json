@@ -1,21 +1,13 @@
 {
  "mes": "2026-11",
- "licitacoes_no_mes": 35176,
+ "licitacoes_no_mes": 0,
  "completo": false,
- "tipos": {
-  "retificacao": 1673,
-  "ata": 1520,
-  "julgamento": 568,
-  "impugnacao": 789,
-  "esclarecimento": 975,
-  "decisao": 616,
-  "recurso": 179
- },
- "verificadas": 35176,
- "com_documentos": 5083,
- "casos": 834,
- "participacoes": 8226,
- "documentos": 3977,
- "minutos": 135.9,
- "falhas_listagem": 4
+ "tipos": {},
+ "verificadas": 0,
+ "com_documentos": 0,
+ "casos": 0,
+ "participacoes": 0,
+ "documentos": 0,
+ "minutos": 38.4,
+ "falhas_listagem": 120
 }
