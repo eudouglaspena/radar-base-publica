@@ -1,0 +1,19 @@
+{
+ "gerado_em": "2027-01-02T11:41:48",
+ "total": 40434,
+ "fonte": "PNCP — pncp.gov.br",
+ "exemplo": false,
+ "parametros": {
+  "ufs": "Brasil",
+  "dias_encerradas": 30
+ },
+ "modo": "leve",
+ "ultima_completa": "2026-12-27",
+ "atualizado_ate": "2027-01-02",
+ "pendentes": [],
+ "partes": [
+  "lic_1.json",
+  "lic_2.json",
+  "lic_3.json"
+ ]
+}
